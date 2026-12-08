@@ -180,6 +180,9 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   Bus::setCCTBlend(cctBlending);
   unsigned targetFPS = hw_led["fps"] | WLED_FPS;
   strip.setTargetFps(targetFPS); //unlimited if 0, default 42 FPS
+  #ifdef ARDUINO_ARCH_ESP32
+  DOPDriver::setTimebase(hw_led[F("dopus")] | DOPDriver::getTimebase()); // AI: DOP LED protocol timebase (us), shared by all DOP outputs
+  #endif
 
   #ifndef WLED_DISABLE_2D
   // 2D Matrix Settings
@@ -949,6 +952,9 @@ void serializeConfig(JsonObject root) {
   hw_led[F("cb")] = Bus::getCCTBlend();
   hw_led["fps"] = strip.getTargetFps();
   hw_led[F("rgbwm")] = Bus::getGlobalAWMode(); // global auto white mode override
+  #ifdef ARDUINO_ARCH_ESP32
+  hw_led[F("dopus")] = DOPDriver::getTimebase(); // AI: DOP LED protocol timebase (us)
+  #endif
 
   #ifndef WLED_DISABLE_2D
   // 2D Matrix Settings
@@ -999,7 +1005,7 @@ void serializeConfig(JsonObject root) {
     ins["type"]      = bus->getType() & 0x7F;
     ins["ref"]       = bus->isOffRefreshRequired();
     ins[F("rgbwm")]  = bus->getAutoWhiteMode();
-    ins[F("freq")]   = bus->getFrequency();
+    ins[F("freq")]   = bus->getFrequency(); // note: DOP buses store packed addressing/refresh options here (see DOP::packOptions())
     ins[F("maxpwr")] = bus->getMaxCurrent();
     ins[F("ledma")]  = bus->getLEDCurrent();
     ins[F("drv")]    = bus->getDriverType();

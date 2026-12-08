@@ -7,6 +7,7 @@
 	<style> html { visibility: hidden; } </style> <!-- prevent white & ugly display while loading, unhidden in loadResources() -->
 	<script>
 		var maxD=1,maxI2S=0,maxRMT=0,maxA=1,chipID=0,maxM=4000,maxPB=2048,maxL=1664,maxCO=5,maxBT=4; //maximum bytes for LED allocation: 4kB for 8266, 32kB for 32
+		var maxDOP=0; // max DOP (data over power) outputs, set from settings script
 		var hasPSRAM=false; // set from /json/info on page load
 		var customStarts=false,startsDirty=[];
 		function off(n)    { gN(n).value = -1;}
@@ -19,6 +20,8 @@
 		function isNet(t)  { return gT(t).t === "N"; }              // is network type
 		function isVir(t)  { return gT(t).t === "V" || isNet(t); }  // is virtual type
 		function isHub75(t){ return gT(t).t === "H"; }              // is HUB75 type
+		function isDOP(t)  { return gT(t).t === "P"; }              // is DOP (data over power) type
+		function dopMax(n) { let m = parseInt(d.Sf["DA"+n].value)|0; return m==3 ? 16 : m==1 ? 256>>Math.max(parseInt(d.Sf["DG"+n].value)|0,1) : 256; } // max pixels for DOP address mode
 		function hasRGB(t) { return !!(gT(t).c & 0x01); }           // has RGB
 		function hasW(t)   { return !!(gT(t).c & 0x02); }           // has white channel
 		function hasCCT(t) { return !!(gT(t).c & 0x04); }           // is white CCT enabled
@@ -282,7 +285,7 @@
 
 		function UI(change=false)
 		{
-			let gRGBW = false, memu = 0;
+			let gRGBW = false, gDOP = false, memu = 0;
 			let busMA = 0;
 			let sLC = 0, sPC = 0, sDI = 0, maxLC = 0;
 			const abl = d.Sf.ABL.checked;
@@ -353,10 +356,12 @@
 				gId("abl"+n).style.display = (!abl || !isDig(t)) ? "none" : "inline"; // show/hide individual ABL settings
 				if (change) { // did we change LED type?
 					gId("rf"+n).checked = (gId("rf"+n).checked || t == 31); // LEDs require data in off state (mandatory for TM1814)
+					if (isDOP(t) && s.dataset.pt != t) d.Sf["CO"+n].value = 1;  // DOP LEDs use RGB order
 					if (isAna(t)) d.Sf["LC"+n].value = 1;                   // for sanity change analog count just to 1 LED
 					d.Sf["LA"+n].min = (!isDig(t) || !abl) ? 0 : 1;         // set minimum value for LED mA
 					d.Sf["MA"+n].min = (!isDig(t)) ? 0 : 250;               // set minimum value for PSU mA
 				}
+				s.dataset.pt = t;                                                           // remember type to detect type changes
 				gId("rf"+n).onclick = mustR(t) ? (()=>{return false}) : (()=>{});           // prevent change change of "Refresh" checkmark when mandatory
 				gRGBW |= hasW(t);                                                           // RGBW checkbox
 				gId("co"+n).style.display = (isVir(t) || isAna(t) || isHub75(t)) ? "none":"inline";       // hide color order for PWM
@@ -365,7 +370,10 @@
 				if (!(isDig(t) && hasW(t))) d.Sf["WO"+n].value = 0;                         // reset swapping
 				gId("dig"+n+"c").style.display = (isAna(t) || isHub75(t)) ? "none":"inline";              // hide count for analog
 				gId("dig"+n+"r").style.display = (isVir(t)) ? "none":"inline";              // hide reversed for virtual
-				gId("dig"+n+"s").style.display = (isVir(t) || isAna(t) || isHub75(t)) ? "none":"inline";  // hide skip 1st for virtual & analog
+				gId("dig"+n+"s").style.display = (isVir(t) || isAna(t) || isHub75(t) || isDOP(t)) ? "none":"inline";  // hide skip 1st for virtual & analog & DOP
+				gId("dop"+n).style.display = isDOP(t) ? "inline":"none";                    // DOP addressing & refresh options
+				gId("dop"+n+"g").style.display = (isDOP(t) && d.Sf["DA"+n].value == 1) ? "inline":"none"; // DOP group size (groups mode only)
+				if (isDOP(t)) { gDOP = true; d.Sf["SL"+n].value = 0; }
 				gId("dig"+n+"f").style.display = (isDig(t) || (isPWM(t) && maxL>2048)) ? "inline":"none"; // hide refresh (PWM hijacks reffresh for dithering on ESP32)
 				gId("dig"+n+"a").style.display = (hasW(t)) ? "inline":"none";               // auto calculate white
 				gId("dig"+n+"l").style.display = (isD2P(t) || isPWM(t)) ? "inline":"none";  // bus clock speed / PWM speed (relative) (not On/Off)
@@ -376,6 +384,7 @@
 			});
 			// display global white channel overrides
 			gId("wc").style.display = (gRGBW) ? 'inline':'none';
+			gId("dopt").style.display = (gDOP) ? 'inline':'none'; // DOP timebase
 			if (!gRGBW) {
 				d.Sf.AW.selectedIndex = 0;
 				d.Sf.CR.checked = false;
@@ -389,7 +398,7 @@
 				// do we have a led count field
 				if (nm=="LC") {
 					if (!isHub75(t)) {
-						LC.max = isAna(t) ? 1 : (isDig(t) ? maxPB : 16384); // set max value
+						LC.max = isAna(t) ? 1 : (isDig(t) ? maxPB : (isDOP(t) ? dopMax(n) : 16384)); // set max value
 					} else {
 						LC.min = undefined;
 						LC.max = undefined;
@@ -584,6 +593,25 @@ Driver: <select name="LD${s}" onchange="UI()">
 <option value="1">I2S</option>
 </select>
 </div>
+<div id="dop${s}" style="display:none">Addressing: <select name="DA${s}" onchange="UI()">
+<option value="0">Individual</option>
+<option value="1">Groups</option>
+<option value="2">Interleaved</option>
+<option value="3">Random groups</option>
+</select><br>
+<span id="dop${s}g">Group size: <select name="DG${s}" onchange="UI()">
+<option value="1">2</option>
+<option value="2">4</option>
+<option value="3">8</option>
+<option value="4">16</option>
+<option value="5">32</option>
+<option value="6">64</option>
+<option value="7">128</option>
+</select><br></span>
+Refresh: <select name="DR${s}">
+<option value="0">On change</option>
+<option value="1">Continuous</option>
+</select></div>
 <div id="net${s}h" class="hide">Host: <input type="text" name="HS${s}" maxlength="32" pattern="[a-zA-Z0-9_\\-]*" onchange="UI()"/>.local</div>
 <div id="dig${s}r" style="display:inline"><br><span id="rev${s}">Reversed</span>: <input type="checkbox" name="CV${s}"></div>
 <div id="dig${s}s" style="display:inline"><br>Skip first LEDs: <input type="number" name="SL${s}" min="0" max="255" value="0" oninput="UI()"></div>
@@ -781,10 +809,14 @@ Swap: <select id="xw${s}" name="XW${s}">
 							d.getElementsByName("AW"+i)[0].value   = v.rgbwm;
 							d.getElementsByName("WO"+i)[0].value   = (v.order>>4) & 0x0F;
 							d.getElementsByName("SP"+i)[0].value   = v.freq;
+							d.getElementsByName("DA"+i)[0].value   = v.freq & 3;        // DOP options are packed into freq
+							d.getElementsByName("DG"+i)[0].value   = (v.freq>>2) & 7 || 1;
+							d.getElementsByName("DR"+i)[0].value   = (v.freq>>5) & 3;
 							d.getElementsByName("LA"+i)[0].value   = v.ledma;
 							d.getElementsByName("MA"+i)[0].value   = v.maxpwr;
 						});
 						d.getElementsByName("MA")[0].value    = l.maxpwr;
+						if (l.dopus) d.getElementsByName("DT")[0].value = l.dopus;
 						d.getElementsByName("ABL")[0].checked = l.maxpwr > 0;
 					}
 					if(c.hw.com) {
@@ -922,7 +954,7 @@ Swap: <select id="xw${s}" name="XW${s}">
 		// dynamically enforce bus type availability based on current usage
 		function updateTypeDropdowns() {
 			let LTs = d.Sf.querySelectorAll("#mLC select[name^=LT]");
-			let digitalB = 0, analogB = 0, twopinB = 0, virtB = 0;
+			let digitalB = 0, analogB = 0, twopinB = 0, virtB = 0, dopB = 0;
 
 			// calculate channel usage
 			let usage = getDuse();
@@ -935,6 +967,7 @@ Swap: <select id="xw${s}" name="XW${s}">
 				if (isPWM(t)) analogB += numPins(t);
 				if (isD2P(t)) twopinB++;
 				if (isVir(t)) virtB++;
+				if (isDOP(t)) dopB++;
 			});
 
 			// update each LED-type and driver dropdown with appropriate constraints
@@ -967,6 +1000,8 @@ Swap: <select id="xw${s}" name="XW${s}">
 						});
 					}
 				}
+				// DOP buses limited by CPU load of the shared timer interrupt
+				if (dopB >= maxDOP && !isDOP(curType)) disable('option[data-type="P"]');
 				// 2-pin digital buses limited to 2
 				if (twopinB >= 2 && !isD2P(curType)) disable('option[data-type="2P"]');
 				// PWM analog types limited by pin count
@@ -1045,6 +1080,10 @@ Swap: <select id="xw${s}" name="XW${s}">
 		</div>
 		<div id="chanuse" style="display: none;">
 			<span id="chanusemsg"></span><br>
+		</div>
+		<div id="dopt" style="display: none;">
+			DOP LED timebase: <input name="DT" type="number" class="s" min="30" max="250" value="70"> &#181;s<br>
+			<i>Shared by all DOP outputs. Lower is faster but may not work with all LEDs (typ. 70-120).</i><br>
 		</div>
 		<hr class="sml">
 		Show Advanced Settings <input type="checkbox" name="AS" onchange="localStorage.setItem('ASc',this.checked);UI()"><br>

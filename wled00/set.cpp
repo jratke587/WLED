@@ -192,6 +192,9 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
     Bus::setCCTBlend(cctBlending);
     Bus::setGlobalAWMode(request->arg(F("AW")).toInt());
     strip.setTargetFps(request->arg(F("FR")).toInt());
+    #ifdef ARDUINO_ARCH_ESP32
+    if (request->hasArg(F("DT"))) DOPDriver::setTimebase(request->arg(F("DT")).toInt()); // AI: DOP LED timebase (us)
+    #endif
 
     bool busesChanged = false;
     for (int s = 0; s < 36; s++) { // theoretical limit is 36 : "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -211,6 +214,9 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
       char ma[4] = "MA"; ma[2] = offset+s; ma[3] = 0; //max mA
       char ld[4] = "LD"; ld[2] = offset+s; ld[3] = 0; //driver type (RMT=0, I2S=1)
       char hs[4] = "HS"; hs[2] = offset+s; hs[3] = 0; //hostname (for network types, custom text for others)
+      char da[4] = "DA"; da[2] = offset+s; da[3] = 0; //DOP address mode
+      char dg[4] = "DG"; dg[2] = offset+s; dg[3] = 0; //DOP group size (log2)
+      char dr[4] = "DR"; dr[2] = offset+s; dr[3] = 0; //DOP refresh mode
       if (!request->hasArg(lp)) {
         DEBUG_PRINTF_P(PSTR("# of buses: %d\n"), s);
         break;
@@ -249,6 +255,10 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
           case 3 : freq = 10000; break;
           case 4 : freq = 20000; break;
         }
+      } else if (Bus::isDOP(type)) {
+        // AI: DOP LEDs: addressing and refresh options are packed into the frequency field
+        freq = DOP::packOptions(request->arg(da).toInt(), request->arg(dg).toInt(), request->arg(dr).toInt());
+        skip = 0; // not supported
       } else {
         freq = 0;
       }

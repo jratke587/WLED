@@ -355,6 +355,10 @@ void getSettingsJS(byte subPage, Print& settingsScript)
     printSetFormValue(settingsScript,PSTR("CB"),Bus::getCCTBlend());
     printSetFormValue(settingsScript,PSTR("FR"),strip.getTargetFps());
     printSetFormValue(settingsScript,PSTR("AW"),Bus::getGlobalAWMode());
+    #ifdef ARDUINO_ARCH_ESP32
+    printSetFormValue(settingsScript,PSTR("DT"),DOPDriver::getTimebase()); // AI: DOP LED timebase (us)
+    settingsScript.printf_P(PSTR("maxDOP=%d;"), WLED_MAX_DOP_CHANNELS);
+    #endif
 
     unsigned sumMa = 0;
     for (size_t s = 0; s < BusManager::getNumBusses(); s++) {
@@ -376,6 +380,9 @@ void getSettingsJS(byte subPage, Print& settingsScript)
       char la[4] = "LA"; la[2] = offset+s; la[3] = 0; //LED current
       char ma[4] = "MA"; ma[2] = offset+s; ma[3] = 0; //max per-port PSU current
       char hs[4] = "HS"; hs[2] = offset+s; hs[3] = 0; //hostname (for network types, custom text for others)
+      char da[4] = "DA"; da[2] = offset+s; da[3] = 0; //DOP address mode
+      char dg[4] = "DG"; dg[2] = offset+s; dg[3] = 0; //DOP group size (log2)
+      char dr[4] = "DR"; dr[2] = offset+s; dr[3] = 0; //DOP refresh mode
       settingsScript.print(F("addLEDs(1);"));
       uint8_t pins[OUTPUT_MAX_PINS];
       int nPins = bus->getPins(pins);
@@ -414,6 +421,11 @@ void getSettingsJS(byte subPage, Print& settingsScript)
         }
       }
       printSetFormValue(settingsScript,sp,speed);
+      if (Bus::isDOP(bus->getType())) { // AI: DOP options are packed into the frequency field
+        printSetFormValue(settingsScript,da,DOP::optAddrMode(bus->getFrequency()));
+        printSetFormValue(settingsScript,dg,DOP::optGroupShift(bus->getFrequency()));
+        printSetFormValue(settingsScript,dr,DOP::optRefresh(bus->getFrequency()));
+      }
       printSetFormValue(settingsScript,la,bus->getLEDCurrent());
       printSetFormValue(settingsScript,ma,bus->getMaxCurrent());
       printSetFormValue(settingsScript,hs,bus->getCustomText().c_str());
