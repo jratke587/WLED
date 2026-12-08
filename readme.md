@@ -9,6 +9,14 @@
   <a href="https://gitpod.io/#https://github.com/wled-dev/WLED"><img src="https://img.shields.io/badge/Gitpod-ready--to--code-blue?style=flat-square&logo=gitpod"></a>
 </p>
 
+> [!NOTE]
+> **This is the WLED-DOPLED fork.** It adds support for slow 2-wire *data over power* LED strings
+> (Hello Fairy, Dazzle Bright, Surplife), including individual, group, interleaved and random-group
+> addressing, multiple outputs, and options for keeping brightness steady. It runs on all ESP32
+> variants and keeps every existing WLED LED type.
+> See [docs/DOPLED.md](docs/DOPLED.md) for the protocol, setup and supported features, and
+> [docs/DOPLED_CHANGES.md](docs/DOPLED_CHANGES.md) for the list of changes against WLED v16.0.1.
+
 # Welcome to WLED! ✨
 
 A fast and feature-rich firmware for ESP32 microcontrollers to control addressable LEDs — from simple strips to large 2D matrices and HUB75 panels.
