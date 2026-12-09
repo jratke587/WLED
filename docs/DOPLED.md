@@ -131,8 +131,8 @@ also depends on the data being sent. Section 3.4 describes how the fork handles 
 2. `show()` applies brightness, publishes a "wanted" color per **unit** under a mutex, and wakes the
    driver task. It never blocks on the slow line.
 3. When the line can accept another packet, the driver task calls `BusDOP::nextPacket()`, which:
-   * after power-up (or when the LED state is unknown) sends a **FILL** to get a known baseline
-     (this also resets random groups);
+   * after power-up (or when the LED state is unknown) sends a **FILL** twice to get a known
+     baseline (this also resets random groups). It is repeated in case some LEDs miss the first one;
    * otherwise takes the next unit (round robin) whose LEDs do not show the wanted color yet. It then
      finds the **address mask that updates as many units with the same color as possible in one
      command**. Candidates are aligned blocks (mask clears low bits) and stripes (mask keeps low
@@ -173,9 +173,20 @@ and wide-mask commands may change them. Always set Length to cover the whole str
 * When WLED is switched off (after the usual 600 ms delay), each DOP output holds its line
   **LOW**, which removes power from the string. DOP LEDs draw the same current showing black as
   showing white, so this saves real power.
-* When WLED is switched on, the line goes HIGH, the driver waits 100 ms for the supply to settle,
-  then sends a FILL followed by the current frame.
-* Saving LED settings re-creates the outputs, which briefly powers the strings off.
+* Every power-up is a **clean reset**. The driver switches the supply on only after it has been off
+  for at least 500 ms. It then waits 200 ms for the LEDs to start and sends two FILL commands,
+  followed by the current frame. The LEDs run from the data line through their own supply
+  capacitors, so a power interruption of only a few milliseconds can leave them half reset, after
+  which some of them no longer respond. Such short interruptions used to happen at boot (WLED creates
+  the output switched on, forces it off and then on again) and whenever LED settings were saved.
+  Now they are stretched into a full reset.
+* Saving LED settings re-creates the outputs. The strings go dark for about 0.7 s and are then
+  re-synchronized.
+* The firmware cannot tell when the LED supply is interrupted on its own, for example when the LED
+  power supply is unplugged while the controller keeps running. To re-synchronize the string
+  afterwards, switch WLED off, wait about a second until the line is switched off (the usual 600 ms
+  delay), and switch it on again. This power-cycles the string and sends a fresh FILL. *Continuous*
+  refresh also repairs the colors of LEDs that still respond.
 
 ### 3.6 Configuration
 

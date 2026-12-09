@@ -86,7 +86,10 @@ struct Channel {
   volatile uint16_t pos;
   volatile uint16_t len[2];
   volatile uint32_t packets;
-  bool              powered;    // task side copy of the requested power state
+  bool              powered;    // requested power state
+  bool              lineOn;     // supply is actually switched on (idle level HIGH)
+  uint32_t          offSince;   // millis() when the supply was switched off (or the output was attached)
+  uint32_t          onSince;    // millis() when the supply was switched on
   uint8_t           buf[2][TICK_BYTES];
 };
 
@@ -192,10 +195,19 @@ void dopTask(void *) {
       timerApplyTimebase();
     }
     bool active = false;
+    const uint32_t now = millis();
     for (uint8_t i = 0; i < numChannels; i++) {
       Channel &c = channels[i];
       if (!c.inUse) continue;
-      if (c.powered && !c.pending && c.src) {
+      // power sequencing: switch the supply on only after it was off long enough for a clean LED reset
+      if (c.powered && !c.lineOn && now - c.offSince >= DOP::RESET_OFF_MS) {
+        c.lineOn = true;
+        c.onSince = now;
+        c.idleLevel = 1;
+        if (!c.busy) setPinLevel(c.pin, 1);
+      }
+      // ask for packets only once the LEDs had time to start up
+      if (c.lineOn && now - c.onSince >= DOP::POWER_UP_DELAY_MS && !c.pending && c.src) {
         uint8_t pkt[DOP::MAX_PACKET_BYTES];
         bool pad = false;
         uint8_t len = c.src->nextPacket(pkt, pad);
@@ -250,6 +262,9 @@ int8_t DOPDriver::attach(uint8_t pin, DOPPacketSource *src) {
     c.len[0]    = c.len[1] = 0;
     c.packets   = 0;
     c.powered   = false;
+    c.lineOn    = false;
+    c.offSince  = millis(); // the supply is (re)switched on only after a full reset period
+    c.onSince   = 0;
     c.idleLevel = 0;
     pinMode(pin, OUTPUT);
     digitalWrite(pin, LOW);
@@ -284,9 +299,16 @@ void DOPDriver::setPower(int8_t ch, bool on) {
   Channel &c = channels[ch];
   if (c.inUse && c.powered != on) {
     c.powered = on;
-    c.idleLevel = on;
-    if (!on) c.pending = false;          // drop queued data, the LEDs lose their state anyway
-    if (!c.busy) setPinLevel(c.pin, on); // a packet in progress finishes, then the ISR outputs the idle level
+    // switching on is done by the driver task (see dopTask()), switching off happens immediately
+    if (!on) {
+      c.pending = false;                 // drop queued data, the LEDs lose their state anyway
+      c.idleLevel = 0;
+      if (c.lineOn) {
+        c.lineOn = false;
+        c.offSince = millis();
+      }
+      if (!c.busy) setPinLevel(c.pin, 0); // a packet in progress finishes, then the ISR outputs the idle level
+    }
   }
   xSemaphoreGive(mutex);
   wake();

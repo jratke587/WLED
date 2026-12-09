@@ -818,10 +818,9 @@ BusDOP::BusDOP(const BusConfig &bc)
 , _options(0)
 , _continuous(false)
 , _powered(false)
-, _known(false)
+, _syncFills(DOP::SYNC_FILL_COUNT)
 , _cursor(0)
 , _refreshCursor(0)
-, _powerOnTime(0)
 , _pixels(nullptr)
 , _target(nullptr)
 , _sent(nullptr)
@@ -925,8 +924,7 @@ size_t BusDOP::getPins(uint8_t* pinArray) const {
 void BusDOP::setPower(bool on) {
   if (!_valid) return;
   DOPDriver::lock();
-  if (on && !_powered) _powerOnTime = millis();
-  if (on != _powered) _known = false; // LEDs lose their state without power
+  if (on != _powered) _syncFills = DOP::SYNC_FILL_COUNT; // LEDs lose their state without power
   _powered = on;
   DOPDriver::unlock();
   DOPDriver::setPower(_channel, on);
@@ -1000,18 +998,18 @@ uint8_t BusDOP::findMask(unsigned unit, bool changedOnly, unsigned &gain) const 
 
 // driver task context, driver lock is held
 uint8_t BusDOP::nextPacket(uint8_t *packet, bool &pad) {
-  if (!_valid || !_powered || !_units) return 0;
-  if (millis() - _powerOnTime < DOP::POWER_UP_DELAY_MS) return 0; // let LED supply settle
+  if (!_valid || !_powered || !_units) return 0; // the driver only calls this once the supply is on and settled
   pad = _continuous;
 
-  if (!_known) {
-    // LED state unknown (power up): FILL the whole string with the color of the first unit.
+  if (_syncFills) {
+    // LED state unknown (power up): FILL the whole string with the color of the first unit, which brings
+    // every LED to a known state. The FILL is repeated in case some LEDs were not ready for the first one.
     // FILL also resets the random groups so the LEDs pick new groups on the next random command.
     packet[0] = DOP::CMD_FILL;
     dopOrderColor(_colorOrder, _target, &packet[1]);
     for (unsigned u = 1; u < _units; u++) memcpy(&_sent[u * 3], _target, 3);
     memcpy(_sent, _target, 3);
-    _known = true;
+    _syncFills--;
     return 4;
   }
 

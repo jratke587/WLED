@@ -54,7 +54,13 @@ namespace DOP {
   constexpr uint16_t PAD_RATIO_DEN      = 8;
   // largest padded packet: 6 bytes -> 49 off ticks, ceil(49*25/8) = 154 on ticks
   constexpr uint16_t MAX_PACKET_TICKS   = 256;
-  constexpr uint16_t POWER_UP_DELAY_MS  = 100;  // LED supply must be stable before the first packet is sent
+  // power sequencing: the LED ICs are powered by the data line itself, so a short supply interruption
+  // (a few ms, e.g. boot glitches or re-creating the bus) is bridged by their supply capacitors and can
+  // leave them half reset, after which some LEDs no longer react to commands. Every power-up is therefore
+  // preceded by a supply-off period long enough for a clean power-on reset of all LEDs.
+  constexpr uint16_t RESET_OFF_MS       = 500;  // minimum supply-off time before the supply is switched on
+  constexpr uint16_t POWER_UP_DELAY_MS  = 200;  // supply-on time before the first packet is sent
+  constexpr uint8_t  SYNC_FILL_COUNT    = 2;    // FILL commands sent after power-up (repeated in case LEDs miss one)
 
   // addressing modes (how WLED pixels are mapped to LED addresses)
   enum AddrMode : uint8_t {
@@ -106,6 +112,8 @@ namespace DOPDriver {
   // unregister an output; the pin is left driven LOW (LED supply off)
   void     detach(int8_t ch);
   // switch the LED supply of an output on (idle HIGH) or off (held LOW)
+  // switching on is delayed until the supply has been off for DOP::RESET_OFF_MS, and the packet source is
+  // only asked for packets DOP::POWER_UP_DELAY_MS after the supply came on
   void     setPower(int8_t ch, bool on);
   // global protocol timebase in microseconds (shared by all DOP outputs)
   void     setTimebase(uint8_t us);

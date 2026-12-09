@@ -422,10 +422,9 @@ class BusDOP : public Bus, public DOPPacketSource {
     uint16_t  _options;
     bool      _continuous;
     bool      _powered;
-    bool      _known;         // false: LED state unknown (after power up), a full refresh is required
+    uint8_t   _syncFills;     // FILL commands still to send to bring the LEDs to a known state (after power up)
     uint16_t  _cursor;        // round robin position for updates
     uint16_t  _refreshCursor; // round robin position for continuous refresh
-    uint32_t  _powerOnTime;
     uint32_t *_pixels;        // raw colors set by WLED (one per pixel)
     uint8_t  *_target;        // wanted RGB per unit (brightness applied), shared with the driver task
     uint8_t  *_sent;          // RGB per unit as last sent to the LEDs (driver task only)

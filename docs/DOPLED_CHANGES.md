@@ -40,3 +40,10 @@ not change that tool, so no tests were added or changed. Upstream relies on comp
 for the target environments. The fork was compiled for `esp32dev`, `esp32c3dev`,
 `esp32s3dev_8MB_opi`, `lolin_s2_mini` and `nodemcuv2` (ESP8266, to confirm that DOP code is
 excluded cleanly).
+
+## Fixes after first hardware tests
+
+| File | Change |
+|------|--------|
+| `wled00/dop_driver.h` / `.cpp` | Power sequencing moved into the driver. The supply is switched on only after it has been off for `DOP::RESET_OFF_MS` (500 ms), and packets are requested only `DOP::POWER_UP_DELAY_MS` (200 ms, was 100 ms) after it came on. This removes the millisecond-long power blips at boot and on bus re-creation, which could leave LEDs half reset and unresponsive |
+| `wled00/bus_manager.h` / `.cpp` | `BusDOP` sends the power-up FILL `DOP::SYNC_FILL_COUNT` (2) times. Its own power-up timer was removed because the driver now handles it |
