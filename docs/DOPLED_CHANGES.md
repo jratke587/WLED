@@ -47,3 +47,5 @@ excluded cleanly).
 |------|--------|
 | `wled00/dop_driver.h` / `.cpp` | Power sequencing moved into the driver. The supply is switched on only after it has been off for `DOP::RESET_OFF_MS` (500 ms), and packets are requested only `DOP::POWER_UP_DELAY_MS` (200 ms, was 100 ms) after it came on. This removes the millisecond-long power blips at boot and on bus re-creation, which could leave LEDs half reset and unresponsive |
 | `wled00/bus_manager.h` / `.cpp` | `BusDOP` sends the power-up FILL `DOP::SYNC_FILL_COUNT` (2) times. Its own power-up timer was removed because the driver now handles it |
+| `wled00/dop_driver.h` / `.cpp` | New RMT back end. Each DOP output uses a free RMT TX channel (taken from the top down, above the channels used by digital outputs) and falls back to the timer interrupt only when none is left. RMT timing is not affected by WiFi interrupt load, which caused flicker and corrupted packets with the timer-only driver. Packets are chained from the RMT TX-end interrupt without gaps |
+| `wled00/bus_wrapper.h` | `PolyBus::getRmtChannelsAssigned()`, the number of RMT channels reserved by digital outputs |

@@ -1280,6 +1280,8 @@ class PolyBus {
     return size;
   }
 #ifndef ESP8266
+  // number of RMT channels reserved by digital buses (channels 0..n-1), used by DOP outputs to pick free channels // AI: DOP
+  static uint8_t getRmtChannelsAssigned() { return _rmtChannelsAssigned; }
   // Reset channel tracking (call before adding buses)
   static void resetChannelTracking() {
     _useParallelI2S = false;

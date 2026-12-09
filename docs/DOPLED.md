@@ -5,9 +5,9 @@ sold as *Hello Fairy*, *Dazzle Bright* and *Surplife* (and others with cloudy wh
 These are **not** the same LEDs used in Twinkly products.
 
 The protocol details here come from the [DOPLED Arduino library](https://github.com/jratke587/DOPLED)
-by John Ratke (MIT license). This fork does not use that library or the RMT peripheral. It
-reimplements the same waveform with a hardware timer interrupt so that it fits into WLED's bus
-architecture.
+by John Ratke (MIT license). This fork does not use that library. It reimplements the same
+waveform with free RMT channels, falling back to a hardware timer interrupt, so that it fits into
+WLED's bus architecture.
 
 ---
 
@@ -107,16 +107,30 @@ also depends on the data being sent. Section 3.4 describes how the fork handles 
 
 ### 3.1 Output driver (`wled00/dop_driver.*`)
 
-* **One shared hardware timer interrupt** fires once per timebase tick and bit-bangs every DOP
-  output. It uses direct GPIO register writes through `gpio_ll_set_level`. The ISR lives in IRAM
-  and is registered with `ESP_INTR_FLAG_IRAM`, so the waveform keeps running during flash writes
-  (preset saving, OTA). Otherwise the supply could be held LOW for tens of milliseconds.
-* No RMT, I2S or LEDC channels are used, so DOP outputs do not reduce the number of other LED
-  outputs available.
-* Packets are pre-encoded to one bit per tick. Each output has a **double buffer**: the ISR
-  transmits one packet while a FreeRTOS task (`DOPLED`, priority 2) builds the next.
-* The timer stops when no output has data to send. This happens in *On change* refresh mode once
-  everything is up to date, so the idle CPU cost is zero.
+Each DOP output gets one of two hardware back ends when it is created:
+
+* **RMT (preferred).** An output uses a free RMT TX channel if one is left. Digital LED outputs take
+  RMT channels from 0 upwards, and DOP outputs take channels from the top down, so they never compete
+  for the same channel. A packet is encoded into RMT items at 1 µs resolution and copied into the
+  channel memory as a whole. The waveform is therefore timed by hardware and **cannot be distorted
+  by WiFi or other interrupt load**. When a packet ends, the TX-end interrupt starts the next queued
+  packet right away, so there is no extra gap between packets. Between packets the RMT idles HIGH
+  (supply on). If that interrupt is delayed, for example during a flash write, the line just stays
+  HIGH a little longer, which is harmless. The legacy IDF 4.x RMT driver is used because NeoPixelBus
+  uses it too; the two IDF RMT drivers cannot be mixed. RMT output is therefore only available with
+  arduino-esp32 v2.x (WLED 16).
+  A packet needs up to 51 RMT items. The ESP32 and ESP32-S2 have 64 items per channel. The ESP32-S3
+  and ESP32-C3 have 48, so a DOP output there uses the memory of two channels. On the ESP32-C3, with
+  only 2 TX channels, at most one DOP output can use RMT.
+* **Timer interrupt (fallback).** Outputs without an RMT channel are bit-banged by **one shared
+  hardware timer interrupt**, which fires once per timebase tick. It uses direct GPIO register
+  writes through `gpio_ll_set_level`. The ISR lives in IRAM and is registered with
+  `ESP_INTR_FLAG_IRAM`, so the waveform keeps running during flash writes. Its timing depends on
+  interrupt latency: heavy WiFi traffic can stretch individual ticks. The LEDs then see longer
+  power-off pulses (flicker) or misread a packet, which *Continuous* refresh repairs. The timer stops
+  when no fallback output has data to send.
+* Each output has a **double buffer**. One packet is transmitted while a FreeRTOS task (`DOPLED`,
+  priority 2) builds the next.
 * With arduino-esp32 v2.x (WLED 16 default) the driver uses the last hardware timer, because the DMX
   driver uses timer 0. With v3.x it uses the core's automatic timer allocation.
 * All DOP outputs share a single timebase, configured globally (see below).
@@ -212,8 +226,8 @@ stored in `hw.led.dopus`.
 ### Supported
 
 * All existing WLED LED types: digital (RMT/I2S), 2-pin SPI, PWM, On/Off, network (DDP/Art-Net),
-  and HUB75 where enabled. DOP outputs can be **mixed** with any of them, because they use no RMT,
-  I2S or LEDC channels.
+  and HUB75 where enabled. DOP outputs can be **mixed** with any of them. They only use RMT
+  channels that digital outputs leave free, and otherwise fall back to the timer interrupt (see 3.1).
 * **Multiple DOP outputs**: up to 8 (ESP32, ESP32-S3) or 4 (ESP32-S2, ESP32-C3), each with its own
   addressing and refresh mode.
 * Every ESP32 variant WLED 16 supports: ESP32, ESP32-S2, ESP32-S3, ESP32-C3. The driver also

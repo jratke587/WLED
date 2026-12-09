@@ -866,7 +866,7 @@ BusDOP::BusDOP(const BusConfig &bc)
   _target = static_cast<uint8_t*>(d_calloc(_units, 6)); // wanted RGB + sent RGB per unit
   if (!_pixels || !_target) { cleanup(); return; }
   _sent = _target + _units * 3;
-  _channel = DOPDriver::attach(_pin, this);
+  _channel = DOPDriver::attach(_pin, this, PolyBus::getRmtChannelsAssigned()); // RMT channels not used by digital outputs
   if (_channel < 0) { cleanup(); return; }
   _valid = true;
   setPower(!offMode); // LED supply follows WLED on/off state (DOP LEDs draw full power even when black)
