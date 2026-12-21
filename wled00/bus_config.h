@@ -16,7 +16,8 @@ constexpr bool busTypeHasWhite(uint8_t type) {
           type == TYPE_SK6812_RGBW || type == TYPE_TM1814 || type == TYPE_UCS8904 ||
           type == TYPE_FW1906 || type == TYPE_WS2805 || type == TYPE_SM16825 ||        // digital types with white channel
           (type > TYPE_ONOFF && type <= TYPE_ANALOG_5CH && type != TYPE_ANALOG_3CH) || // analog types with white channel
-          type == TYPE_NET_DDP_RGBW || type == TYPE_NET_ARTNET_RGBW;                   // network types with white channel
+          type == TYPE_NET_DDP_RGBW || type == TYPE_NET_ARTNET_RGBW ||                 // network types with white channel
+          type == TYPE_DOPLED_RGBW;                                                    // data over power RGBW
 }
 constexpr bool busTypeHasCCT(uint8_t type) {
   return  type == TYPE_WS2812_WWA    || type == TYPE_SM16825 ||
@@ -30,6 +31,18 @@ constexpr bool busTypeIsOnOff(uint8_t type)     { return (type == TYPE_ONOFF); }
 constexpr bool busTypeIsPWM(uint8_t type)       { return (type >= TYPE_ANALOG_MIN && type <= TYPE_ANALOG_MAX); }
 constexpr bool busTypeIsVirtual(uint8_t type)   { return (type >= TYPE_VIRTUAL_MIN && type <= TYPE_VIRTUAL_MAX); }
 constexpr bool busTypeIsHub75(uint8_t type)     { return (type >= TYPE_HUB75MATRIX_MIN && type <= TYPE_HUB75MATRIX_MAX); }
+constexpr bool busTypeIsDOPLED(uint8_t type)    { return (type >= TYPE_DOPLED_MIN && type <= TYPE_DOPLED_MAX); }
+
+// DOPLED buses store their settings in config fields that have no other use for them:
+// BusConfig::frequency holds the timebase in us, BusConfig::skipAmount the addressing mode.
+constexpr uint8_t DOPLED_MODE_ADDRESSES = 0;   // one pixel per LED address (0-255)
+constexpr uint8_t DOPLED_MODE_GROUPS    = 1;   // one pixel per random group (0-15), groups are picked by the LEDs
+constexpr uint8_t DOPLED_TIMEBASE_MIN   = 40;  // us, shortest timebase the RMT preamble can produce
+constexpr uint8_t DOPLED_TIMEBASE_MAX   = 100; // us, longest timebase offered in the settings
+// returns the configured timebase, or the default for the type (70 us RGB, 50 us RGBW) if it is out of range
+constexpr uint16_t dopledTimebase(uint8_t type, uint16_t us) {
+  return (us >= DOPLED_TIMEBASE_MIN && us <= DOPLED_TIMEBASE_MAX) ? us : (type == TYPE_DOPLED_RGBW ? 50 : 70);
+}
 constexpr bool busTypeIs16bit(uint8_t type)     { return type == TYPE_UCS8903 || type == TYPE_UCS8904 || type == TYPE_SM16825; }
 constexpr bool busTypeMustRefresh(uint8_t type) { return type == TYPE_TM1814 || type == TYPE_TM1815; }
 constexpr int  busTypeNumPWMPins(uint8_t type)  { return (type - 40); }

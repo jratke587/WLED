@@ -249,7 +249,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
       uint8_t maPerLed = elm["ledma"] | LED_MILLIAMPS_DEFAULT;
       uint16_t maMax = elm["maxpwr"] | (total > 0 ? (ablMilliampsMax * length) / total : ablMilliampsMax); // rough (incorrect?) per strip ABL calculation when no config exists
       // To disable brightness limiter we either set output max current to 0 or single LED current to 0 (we choose output max current)
-      if (Bus::isPWM(ledType) || Bus::isOnOff(ledType) || Bus::isVirtual(ledType)) { // analog and virtual
+      if (Bus::isPWM(ledType) || Bus::isOnOff(ledType) || Bus::isVirtual(ledType) || Bus::isDOPLED(ledType)) { // analog, virtual and DOPLED
         maPerLed = 0;
         maMax = 0;
       }

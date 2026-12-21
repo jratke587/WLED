@@ -9,6 +9,25 @@
   <a href="https://gitpod.io/#https://github.com/wled-dev/WLED"><img src="https://img.shields.io/badge/Gitpod-ready--to--code-blue?style=flat-square&logo=gitpod"></a>
 </p>
 
+## 🔌 This fork: DOPLED support
+
+This branch (`dopled`, based on WLED `main`) adds support for 2-wire "data over power" LED strings, where the LEDs get their data from short dips in the supply voltage instead of a data wire. The protocol, the supported strings and the MOSFET circuit used to drive them are documented in the [DOPLED library](https://github.com/jratke587/DOPLED).
+
+What was changed:
+- **Two new LED types**, `DOPLED RGB` (type 72) and `DOPLED RGBW` (type 73), in *LED Preferences*. They need one GPIO connected to the MOSFET gate (GPIO high = string powered). ESP32 targets only.
+- **Addressing mode** per bus:
+  - *Individual addresses*: LED *n* in WLED is sent to address *n* (up to 256).
+  - *Random groups*: LED *n* is sent to random group *n* (up to 16). The LEDs pick their groups themselves and pick new ones whenever every LED is set to the same color.
+
+  The bus length is limited to the number of addresses or groups.
+- **Timebase** per bus (40–100 µs). The default is 70 µs for RGB and 50 µs for RGBW.
+- **Uses RMT:** each DOPLED bus takes one RMT channel from the same pool as the digital LED types. It shares WLED's RMT driver, with the output inverted so the idle level keeps the string powered.
+- **Constant duty cycle:** every packet is followed by enough idle time that the line is on 25/33 of the time (about 76 %), whatever the data. So sending data doesn't change the brightness.
+- **Continuous refresh:** packets are sent all the time, even when no color changed. Changed LEDs are sent first; otherwise the LEDs are refreshed one by one. This keeps the brightness constant and repairs LEDs that missed a packet, for example right after power-up. If all LEDs have the same color, a single fill packet sets the whole string.
+- The current limiter (ABL) does not apply to these buses, and their color order and "skip first LEDs" settings are not used.
+
+Main code changes: `BusDOPLED` in `wled00/bus_manager.cpp`, raw RMT channel support in `wled00/src/WLEDpixelBus/WLEDpixelBus_RMT.cpp`, the types in `wled00/const.h` and `wled00/ledtypes.jsonc`, and the settings UI in `wled00/data/settings_leds.htm`.
+
 # Welcome to WLED! ✨
 
 A fast and feature-rich firmware for ESP32 microcontrollers to control addressable LEDs — from simple strips to large 2D matrices and HUB75 panels.

@@ -429,6 +429,12 @@ void getSettingsJS(byte subPage, Print& settingsScript)
       printSetFormValue(settingsScript,la,bus->getLEDCurrent());
       printSetFormValue(settingsScript,ma,bus->getMaxCurrent());
       printSetFormValue(settingsScript,hs,bus->getCustomText().c_str());
+      if (Bus::isDOPLED(bus->getType())) {
+        char dm[4] = "DM"; dm[2] = offset+s; dm[3] = 0; //DOPLED addressing mode (stored as skipped LEDs)
+        char dt[4] = "DT"; dt[2] = offset+s; dt[3] = 0; //DOPLED timebase in us (stored as frequency)
+        printSetFormValue(settingsScript,dm,bus->skippedLeds());
+        printSetFormValue(settingsScript,dt,bus->getFrequency());
+      }
       // Custom bus: send per-channel config fields (active for any digital type when customized)
       const WLEDpixelBus::BusProperties *cbp = bus->getBusProperties();
       if (cbp && cbp->custom) {

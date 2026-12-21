@@ -1377,6 +1377,197 @@ size_t BusHub75Matrix::getPins(uint8_t* pinArray) const {
 #endif
 // ***************************************************************************
 
+#ifdef ARDUINO_ARCH_ESP32
+// DOPLED protocol, see https://github.com/jratke587/DOPLED
+// Every bit is a low slot of 1 timebase (T) followed by a high slot of 1 T (0) or 3 T (1); a packet ends with at least 7 T high.
+// The RMT output is inverted on the pin: the RMT idle level (low) then holds the line high, which powers the LEDs,
+// and the preamble RmtHiDriver sends at the start of every write becomes the low slot of the first bit.
+static constexpr uint8_t  DOPLED_CMD_FILL         = 0x18;   // [18] R G B (W): all LEDs
+static constexpr uint8_t  DOPLED_CMD_SET          = 0x30;   // [30] mask address R G B (W): LEDs with a matching address
+static constexpr uint8_t  DOPLED_CMD_GROUP        = 0x48;   // [48] mask<<4|group R G B (W): LEDs in a matching random group
+static constexpr uint8_t  DOPLED_MASK_ALL_BITS    = 0xFF;   // address mask: compare all 8 address bits
+static constexpr uint8_t  DOPLED_GROUP_MASK       = 0xF0;   // group byte: compare all 4 group bits
+static constexpr uint16_t DOPLED_MAX_ADDRESSES    = 256;
+static constexpr uint16_t DOPLED_MAX_GROUPS       = 16;
+static constexpr unsigned DOPLED_SYNC_SLOTS       = 7;      // minimum high time after the last bit
+static constexpr unsigned DOPLED_DUTY_HIGH        = 25;     // constant duty: every packet incl. its idle time is high 25/33 of the time
+static constexpr unsigned DOPLED_DUTY_LOW         = 8;
+static constexpr uint32_t DOPLED_RMT_TICKS_PER_US = 40;     // RmtBus channels run at 40 MHz
+static constexpr uint32_t DOPLED_POWERUP_US       = 100000; // hold the line high this long before the first packet
+static constexpr uint32_t DOPLED_RETRY_US         = 500;    // retry delay if the previous packet or the lock is still busy
+static constexpr TickType_t DOPLED_LOCK_WAIT      = pdMS_TO_TICKS(5);
+
+// raw RMT symbol word, same bit layout as rmt_symbol_word_t
+static constexpr uint32_t dopledRmtSymbol(uint32_t ticks0, bool level0, uint32_t ticks1, bool level1) {
+  return ticks0 | (uint32_t(level0) << 15) | (ticks1 << 16) | (uint32_t(level1) << 31);
+}
+
+BusDOPLED::BusDOPLED(const BusConfig &bc)
+: Bus(bc.type, bc.start, bc.autoWhite, bc.count, bc.reversed, bc.refreshReq)
+, _timebaseUs(dopledTimebase(bc.type, bc.frequency))
+, _groupMode(bc.skipAmount == DOPLED_MODE_GROUPS)
+{
+  _hasRgb = true;
+  _hasWhite = hasWhite(bc.type);
+  _hasCCT = false;
+  _numTargets = std::min<uint16_t>(_len, _groupMode ? DOPLED_MAX_GROUPS : DOPLED_MAX_ADDRESSES); // further pixels are not sent
+  if (!PinManager::allocatePin(bc.pins[0], true, PinOwner::BusDigital)) return;
+  _pin = bc.pins[0];
+  _buffer = static_cast<uint32_t*>(d_calloc(4 * _len, sizeof(uint32_t)));
+  _lock = xSemaphoreCreateMutex();
+  if (!_buffer || !_lock) { cleanup(); return; }
+  _input  = _buffer;
+  _output = _buffer + _len;
+  _shown  = _buffer + 2 * _len;
+  _sent   = _buffer + 3 * _len;
+
+  // RMT symbols before the output inversion: low = line high, high = line low
+  const uint32_t slot = _timebaseUs * DOPLED_RMT_TICKS_PER_US;
+  const uint32_t bit0 = dopledRmtSymbol(slot,     false, slot, true);
+  const uint32_t bit1 = dopledRmtSymbol(3 * slot, false, slot, true);
+  _channel = WLEDpixelBus::RmtBus::installRawChannel(_pin, bit0, bit1, slot, true);
+  if (_channel < 0) { cleanup(); return; }
+
+  const esp_timer_create_args_t timerArgs = {
+    .callback = &BusDOPLED::timerCallback,
+    .arg = this,
+    .dispatch_method = ESP_TIMER_TASK,
+    .name = "dopled",
+    .skip_unhandled_events = true,
+  };
+  if (esp_timer_create(&timerArgs, &_timer) != ESP_OK) { cleanup(); return; }
+  _valid = true;
+  esp_timer_start_once(_timer, DOPLED_POWERUP_US); // the line is already high, give the LEDs time to power up
+  DEBUGBUS_PRINTF_P(PSTR("Bus: DOPLED on GPIO %u, RMT ch %d, %u us, %s\n"), _pin, _channel, _timebaseUs, _groupMode ? "groups" : "addresses");
+}
+
+void BusDOPLED::cleanup() {
+  _valid = false;
+  if (_timer) {
+    _stopping = true;
+    esp_timer_stop(_timer);
+    vTaskDelay(2);                      // let a callback that was already dispatched start (it takes a few us)
+    while (_inCallback) vTaskDelay(1);  // a running callback may have re-armed the timer
+    esp_timer_stop(_timer);
+    esp_timer_delete(_timer);
+    _timer = nullptr;
+  }
+  if (_channel >= 0) WLEDpixelBus::RmtBus::uninstallRawChannel(_channel, _pin); // waits for the current packet
+  _channel = -1;
+  if (_pin != 255) PinManager::deallocatePin(_pin, PinOwner::BusDigital);
+  _pin = 255;
+  if (_lock) vSemaphoreDelete(_lock);
+  _lock = nullptr;
+  d_free(_buffer);
+  _buffer = _input = _output = _shown = _sent = nullptr;
+}
+
+void BusDOPLED::setPixelColor(unsigned pix, uint32_t c) {
+  if (!_valid || pix >= _len) return;
+  if (_reversed) pix = _len - pix - 1;
+  _input[pix] = c;
+  if (c > 0) {
+    CctPixel cct{};
+    c = color_fade(c, gamma8inv(_bri16 >> 8), false); // gamma-inverted brightness so dimming is linear after gamma correction
+    c = gamma32(c);
+    if (Bus::_cct >= 1900) c = colorBalanceFromKelvin(Bus::_cct, c); // color correction from CCT
+    if (_hasWhite) c = autoWhiteCalc(c, cct, Bus::_cct);
+  }
+  _output[pix] = c;
+}
+
+uint32_t BusDOPLED::getPixelColor(unsigned pix) const {
+  if (!_valid || pix >= _len) return 0;
+  if (_reversed) pix = _len - pix - 1;
+  return _input[pix];
+}
+
+// publishes the new colors; the timer task sends them as packets
+void BusDOPLED::show() {
+  if (!_valid) return;
+  if (xSemaphoreTake(_lock, DOPLED_LOCK_WAIT) != pdTRUE) return; // try again with the next frame
+  memcpy(_shown, _output, _numTargets * sizeof(uint32_t));
+  xSemaphoreGive(_lock);
+}
+
+size_t BusDOPLED::getPins(uint8_t* pinArray) const {
+  if (pinArray) pinArray[0] = _pin;
+  return 1;
+}
+
+void BusDOPLED::timerCallback(void* arg) {
+  static_cast<BusDOPLED*>(arg)->sendNextPacket();
+}
+
+// sends one packet and schedules the next one after its constant duty period, so packets never stop
+void BusDOPLED::sendNextPacket() {
+  #ifdef WLEDPB_USE_RMTHI // without it installRawChannel() fails and the timer is never started
+  _inCallback = true;
+  if (!_stopping) {
+    uint32_t delayUs = DOPLED_RETRY_US;
+    if (RmtHiDriver::WaitForTxDone(_channel, 0) == ESP_OK && xSemaphoreTake(_lock, 0) == pdTRUE) {
+      const size_t length = selectPacket();
+      xSemaphoreGive(_lock);
+      if (RmtHiDriver::Write(_channel, _txBuf, length) == ESP_OK) delayUs = packetPeriodUs(length);
+    }
+    esp_timer_start_once(_timer, delayUs);
+  }
+  _inCallback = false;
+  #endif
+}
+
+// Picks the next packet: a fill if all pixels have the same color, else the next changed pixel,
+// else the next pixel in turn (refresh, also repairs LEDs that missed a packet).
+size_t BusDOPLED::selectPacket() {
+  const uint32_t first = _shown[0];
+  bool allSame = true;
+  for (unsigned i = 1; i < _numTargets && allSame; i++) allSame = (_shown[i] == first);
+  if (allSame) {
+    for (unsigned i = 0; i < _numTargets; i++) _sent[i] = first;
+    return buildPacket(-1, first);
+  }
+  unsigned pix = _cursor % _numTargets;
+  for (unsigned i = 0; i < _numTargets; i++) {
+    const unsigned candidate = (_cursor + i) % _numTargets;
+    if (_shown[candidate] != _sent[candidate]) { pix = candidate; break; }
+  }
+  _cursor = pix + 1;
+  _sent[pix] = _shown[pix];
+  return buildPacket(pix, _shown[pix]);
+}
+
+size_t BusDOPLED::buildPacket(int address, uint32_t c) {
+  size_t n = 0;
+  if (address < 0) {
+    _txBuf[n++] = DOPLED_CMD_FILL;
+  } else if (_groupMode) {
+    _txBuf[n++] = DOPLED_CMD_GROUP;
+    _txBuf[n++] = DOPLED_GROUP_MASK | address;
+  } else {
+    _txBuf[n++] = DOPLED_CMD_SET;
+    _txBuf[n++] = DOPLED_MASK_ALL_BITS;
+    _txBuf[n++] = address;
+  }
+  _txBuf[n++] = R(c);
+  _txBuf[n++] = G(c);
+  _txBuf[n++] = B(c);
+  if (_hasWhite) _txBuf[n++] = W(c);
+  return n;
+}
+
+// Every bit has 1 T low and 1 T (0) or 3 T (1) high, plus the low slot that starts the packet and the sync high time.
+// The idle time after the packet is extended so high:low is the same for every packet (constant brightness).
+uint32_t BusDOPLED::packetPeriodUs(size_t length) const {
+  unsigned ones = 0;
+  for (size_t i = 0; i < length; i++) ones += __builtin_popcount(_txBuf[i]);
+  const unsigned bits = length * 8;
+  const unsigned lowSlots = 1 + bits;
+  const unsigned highSlots = (bits - ones) + 3 * ones + DOPLED_SYNC_SLOTS;
+  const unsigned paddedHighSlots = (lowSlots * DOPLED_DUTY_HIGH + DOPLED_DUTY_LOW - 1) / DOPLED_DUTY_LOW; // round up
+  return (lowSlots + std::max(highSlots, paddedHighSlots)) * _timebaseUs;
+}
+#endif
+
 BusPlaceholder::BusPlaceholder(const BusConfig &bc)
 : Bus(bc.type, bc.start, bc.autoWhite, bc.count, bc.reversed, bc.refreshReq)
 , _colorOrder(bc.colorOrder)
@@ -1391,7 +1582,7 @@ BusPlaceholder::BusPlaceholder(const BusConfig &bc)
   _busSpeedFactor = bc.busSpeedFactor; // preserve so config is restored faithfully on reboot
   memcpy(_pins, bc.pins, sizeof(_pins));
   PinOwner pinOwner = PinOwner::None;
-  if (Bus::isDigital(bc.type) && bc.type != TYPE_ONOFF) pinOwner = PinOwner::BusDigital;
+  if ((Bus::isDigital(bc.type) && bc.type != TYPE_ONOFF) || Bus::isDOPLED(bc.type)) pinOwner = PinOwner::BusDigital;
   else if (Bus::isOnOff(bc.type)) pinOwner = PinOwner::BusOnOff;
   else if (Bus::isPWM(bc.type)) pinOwner = PinOwner::BusPwm;
   #ifdef WLED_ENABLE_HUB75MATRIX
@@ -1406,7 +1597,7 @@ BusPlaceholder::BusPlaceholder(const BusConfig &bc)
 
 void BusPlaceholder::cleanup() {
   PinOwner pinOwner = PinOwner::None;
-  if (Bus::isDigital(_type) && _type != TYPE_ONOFF) pinOwner = PinOwner::BusDigital;
+  if ((Bus::isDigital(_type) && _type != TYPE_ONOFF) || Bus::isDOPLED(_type)) pinOwner = PinOwner::BusDigital;
   else if (Bus::isOnOff(_type)) pinOwner = PinOwner::BusOnOff;
   else if (Bus::isPWM(_type)) pinOwner = PinOwner::BusPwm;
   #ifdef WLED_ENABLE_HUB75MATRIX
@@ -1451,6 +1642,9 @@ int BusManager::add(const BusConfig &bc, bool placeholder) {
   digital += (Bus::isDigital(bc.type) && !Bus::is2Pin(bc.type));
   analog  += (Bus::isPWM(bc.type) ? Bus::numPWMPins(bc.type) : 0);
   if (digital > WLED_MAX_DIGITAL_CHANNELS || analog > WLED_MAX_ANALOG_CHANNELS) placeholder = true;
+  #ifndef ARDUINO_ARCH_ESP32
+  if (Bus::isDOPLED(bc.type)) placeholder = true; // DOPLED needs RMT (ESP32 only)
+  #endif
   if (placeholder) {
     busses.push_back(make_unique<BusPlaceholder>(bc));
   } else if (Bus::isVirtual(bc.type)) {
@@ -1461,6 +1655,10 @@ int BusManager::add(const BusConfig &bc, bool placeholder) {
 #endif
   } else if (Bus::isDigital(bc.type)) {
     busses.push_back(make_unique<BusDigital>(bc));
+#ifdef ARDUINO_ARCH_ESP32
+  } else if (Bus::isDOPLED(bc.type)) {
+    busses.push_back(make_unique<BusDOPLED>(bc));
+#endif
   } else if (Bus::isOnOff(bc.type)) {
     busses.push_back(make_unique<BusOnOff>(bc));
   } else {
@@ -1479,6 +1677,10 @@ int BusManager::add(const BusConfig &bc, bool placeholder) {
 
 bool BusManager::allocateHardware(uint8_t busType, const uint8_t* pins, uint8_t& driverType) {
   return PixelBusAllocator::allocateHardware(busType, pins, driverType);
+}
+
+bool BusManager::allocateRmtChannel() {
+  return PixelBusAllocator::allocateRmtChannel();
 }
 
 void BusManager::setExpectedRmtChannelCount(uint8_t count) {

@@ -308,6 +308,17 @@ class PixelBusAllocator {
     #endif
   }
 
+  // reserve an RMT channel for a bus that drives RMT itself instead of using a PixelBus (DOPLED)
+  static bool allocateRmtChannel() {
+    #ifndef ESP8266
+    if (_rmtChannelsAssigned < WLED_MAX_RMT_CHANNELS) {
+      _rmtChannelsAssigned++;
+      return true;
+    }
+    #endif
+    return false;
+  }
+
   // RMT driver sizes its channel pool from this count, so it must be set before the RMT buses are constructed
   static void setExpectedRmtChannelCount(uint8_t count) {
     #ifndef ESP8266

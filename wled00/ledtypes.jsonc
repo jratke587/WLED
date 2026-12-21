@@ -13,7 +13,7 @@ Example for customledtypes.json
  "i" = firmware type ID. Required for legacy types and "dynamic" types needing firmware-specific handling
        (like per frame prefix, etc.); it must match a TYPE_* ID in const.h
  "dyn" = dynamic type with a firmware ID (see above) note: must not be set for legacy types!
- "t" = type: D=digital, 2P=clock+data, A...=analog/PWM, N=network, H=HUB75, empty=on/off
+ "t" = type: D=digital, 2P=clock+data, A...=analog/PWM, N=network, H=HUB75, P=DOPLED (data on the power line), empty=on/off
  "n" = display name
  "cm" = channel map: 1=R, 2=G, 3=B, 4=W, 5=WW, 6=CW; order matters for digital types
  "cinv" = list of inverted channels, { "cm": "213", "cinv": 23 } inverts red and blue, use an array for channels >= 10 "cinv": [1, 4, 12]
@@ -23,6 +23,7 @@ Example for customledtypes.json
  "t0h", "t0l", "t1h", "t1l" = 0/1 bit high/low timings in ns
  "trst" = reset time in us
  "pre", "suf" = prefix/suffix bytes in hex sent for each frame ("dyn" if firmware-generated per frame)
+ "tb" = default DOPLED timebase in us
 */
 
 [
@@ -58,6 +59,9 @@ Example for customledtypes.json
 	{ "i": 43, "t": "AAA",   "n": "PWM RGB",    "cm": "123" },
 	{ "i": 44, "t": "AAAA",  "n": "PWM RGBW",   "cm": "1234" },
 	{ "i": 45, "t": "AAAAA", "n": "PWM RGBCCT", "cm": "12356" },
+
+	{ "i": 72, "t": "P", "n": "DOPLED RGB",  "cm": "123",  "tb": 70 },
+	{ "i": 73, "t": "P", "n": "DOPLED RGBW", "cm": "1234", "tb": 50 },
 
 	{ "i": 80, "t": "N", "n": "DDP RGB (network)",      "cm": "123" },
 	{ "i": 82, "t": "N", "n": "Art-Net RGB (network)",  "cm": "123" },

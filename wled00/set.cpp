@@ -230,6 +230,8 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
       char ma[4] = "MA"; ma[2] = offset+s; ma[3] = 0; //max mA
       char ld[4] = "LD"; ld[2] = offset+s; ld[3] = 0; //driver type (RMT=0, I2S=1)
       char hs[4] = "HS"; hs[2] = offset+s; hs[3] = 0; //hostname (for network types, custom text for others)
+      char dm[4] = "DM"; dm[2] = offset+s; dm[3] = 0; //DOPLED addressing mode
+      char dt[4] = "DT"; dt[2] = offset+s; dt[3] = 0; //DOPLED timebase (us)
       if (!request->hasArg(lp)) {
         DEBUG_PRINTF_P("# of buses: %d\n", s);
         break;
@@ -240,7 +242,7 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
         pins[i] = (request->arg(lp).length() > 0) ? request->arg(lp).toInt() : 255;
       }
       type = request->arg(lt).toInt();
-      skip = request->arg(sl).toInt();
+      skip = Bus::isDOPLED(type) ? (request->arg(dm).toInt() == DOPLED_MODE_GROUPS ? DOPLED_MODE_GROUPS : DOPLED_MODE_ADDRESSES) : request->arg(sl).toInt(); // DOPLED keeps its mode in the skip field
       colorOrder = request->arg(co).toInt();
       start = (request->hasArg(ls)) ? request->arg(ls).toInt() : t;
       if (request->hasArg(lc) && request->arg(lc).toInt() > 0) {
@@ -268,11 +270,13 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
           case 3 : freq = 10000; break;
           case 4 : freq = 20000; break;
         }
+      } else if (Bus::isDOPLED(type)) {
+        freq = dopledTimebase(type, request->arg(dt).toInt()); // DOPLED keeps its timebase (us) in the frequency field
       } else {
         freq = 0;
       }
       channelSwap = Bus::hasWhite(type) ? request->arg(wo).toInt() : 0;
-      if (Bus::isOnOff(type) || Bus::isPWM(type) || Bus::isVirtual(type)) { // analog and virtual
+      if (Bus::isOnOff(type) || Bus::isPWM(type) || Bus::isVirtual(type) || Bus::isDOPLED(type)) { // analog, virtual and DOPLED (no current estimation)
         maPerLed = 0;
         maMax = 0;
       } else {

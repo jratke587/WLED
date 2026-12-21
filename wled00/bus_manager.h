@@ -21,6 +21,8 @@
 #include <memory>
 #ifdef ARDUINO_ARCH_ESP32
 #include "asyncDNS.h"
+#include <atomic>
+#include "esp_timer.h"
 #endif
 
 #if __cplusplus >= 201402L
@@ -172,6 +174,7 @@ class Bus {
     static constexpr bool  isPWM(uint8_t type)        { return busTypeIsPWM(type); }
     static constexpr bool  isVirtual(uint8_t type)    { return busTypeIsVirtual(type); }
     static constexpr bool  isHub75(uint8_t type)      { return busTypeIsHub75(type); }
+    static constexpr bool  isDOPLED(uint8_t type)     { return busTypeIsDOPLED(type); }
     static constexpr bool  is16bit(uint8_t type)      { return busTypeIs16bit(type); }
     static constexpr bool  mustRefresh(uint8_t type)  { return busTypeMustRefresh(type); }
     static constexpr int   numPWMPins(uint8_t type)   { return busTypeNumPWMPins(type); }
@@ -347,6 +350,50 @@ class BusNetwork : public Bus {
     #endif
 };
 
+#ifdef ARDUINO_ARCH_ESP32
+// 2-wire "data over power" LED strings (DOPLED protocol, see https://github.com/jratke587/DOPLED).
+// The data line also powers the LEDs, so packets are streamed without pause from an esp_timer callback,
+// each followed by the same relative idle time (constant duty), so brightness does not depend on the data sent.
+class BusDOPLED : public Bus {
+  public:
+    BusDOPLED(const BusConfig &bc);
+    ~BusDOPLED() { cleanup(); }
+
+    void     setPixelColor(unsigned pix, uint32_t c) override;
+    uint32_t getPixelColor(unsigned pix) const override;
+    void     show() override;
+    size_t   getPins(uint8_t* pinArray = nullptr) const override;
+    unsigned skippedLeds() const override  { return _groupMode ? DOPLED_MODE_GROUPS : DOPLED_MODE_ADDRESSES; } // addressing mode is saved in the "skip" field
+    uint16_t getFrequency() const override { return _timebaseUs; } // timebase (us) is saved in the "freq" field
+    size_t   getBusSize() const override   { return sizeof(BusDOPLED) + (isOk() ? _len * 4 * sizeof(uint32_t) : 0); }
+    void     cleanup();
+
+  private:
+    static void timerCallback(void* arg);
+    void     sendNextPacket();                        // runs in the esp_timer task
+    size_t   selectPacket();                          // fills _txBuf with the next packet, returns its length
+    size_t   buildPacket(int address, uint32_t c);    // address < 0 builds a fill packet for all LEDs
+    uint32_t packetPeriodUs(size_t length) const;     // packet duration plus constant duty padding
+
+    uint8_t  _pin = 255;
+    int8_t   _channel = -1;
+    uint8_t  _timebaseUs;
+    bool     _groupMode;
+    uint16_t _numTargets;                             // pixels that map to an address or group
+    uint16_t _cursor = 0;                             // next pixel to check for changes / refresh
+    uint32_t *_buffer = nullptr;                      // one allocation for the four arrays below
+    uint32_t *_input = nullptr;                       // colors as set by WLED (for getPixelColor())
+    uint32_t *_output = nullptr;                      // colors after brightness, gamma and white calculation
+    uint32_t *_shown = nullptr;                       // copy of _output published by show(), read by the timer task
+    uint32_t *_sent = nullptr;                        // last color sent per pixel (timer task only)
+    SemaphoreHandle_t _lock = nullptr;                // guards _shown
+    esp_timer_handle_t _timer = nullptr;
+    std::atomic<bool> _stopping{false};
+    std::atomic<bool> _inCallback{false};
+    uint8_t  _txBuf[7];                               // packet being sent, must stay valid until transmitted
+};
+#endif
+
 // Placeholder for buses that we can't construct due to resource limitations
 // This preserves the configuration so it can be read back to the settings pages
 // Function calls "mimic" the replaced bus, isPlaceholder() can be used to identify a placeholder
@@ -456,6 +503,7 @@ namespace BusManager {
 
     bool allocateHardware(uint8_t busType, const uint8_t* pins, uint8_t& driverType); // workaround to access PolyBus function
     void setExpectedRmtChannelCount(uint8_t count);
+    bool allocateRmtChannel(); // reserve an RMT channel for a bus that drives RMT itself (DOPLED)
 
   //do not call this method from system context (network callback)
   void removeAll();

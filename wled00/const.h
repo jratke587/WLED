@@ -412,6 +412,12 @@ static_assert(WLED_MAX_BUSSES <= 32, "WLED_MAX_BUSSES exceeds hard limit");
 #define TYPE_HUB75MATRIX_QS      66
 #define TYPE_HUB75MATRIX_MAX     71
 
+// 2-wire "data over power" LED strings (DOPLED protocol, see https://github.com/jratke587/DOPLED), ESP32 only (RMT)
+#define TYPE_DOPLED_MIN          72
+#define TYPE_DOPLED_RGB          72
+#define TYPE_DOPLED_RGBW         73
+#define TYPE_DOPLED_MAX          79
+
 //Network types (master broadcast) (80-95)
 #define TYPE_VIRTUAL_MIN         80
 #define TYPE_NET_DDP_RGB         80            //network DDP RGB bus (master broadcast bus)

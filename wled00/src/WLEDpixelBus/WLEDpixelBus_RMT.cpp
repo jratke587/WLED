@@ -55,9 +55,11 @@ RmtBus::~RmtBus() {
 
 #ifdef WLEDPB_USE_RMTHI
 
-bool RmtBus::begin() {
-  if (_initialized) return true;
-  uint8_t blocksToUse = 1;
+// Allocate the next RMT channel from the shared pool and prepare the peripheral and the channel clock (40 MHz, 25 ns per tick).
+// blocksToUse returns the number of memory blocks assigned to the channel. Returns -1 if no channel is available.
+int8_t RmtBus::allocateChannel(uint8_t& blocksToUse) {
+  int8_t channel = -1;
+  blocksToUse = 1;
   uint8_t maxTxChannels = WLED_MAX_RMT_CHANNELS;
 
   // Auto-channel select with optimized memory block allocation (assumes no RMT RX usage)
@@ -66,7 +68,7 @@ bool RmtBus::begin() {
   // example: ESP32, 2 channels requested total -> use CH0 with 4 blocks and CH4 with 4 blocks
   // example: ESP32-S3 with 3 channels: use CH0 with 2 block, CH2 with 1 block, and CH3 with 5 blocks
   if (_allocatedCount >= _expectedChannels || _allocatedCount >= maxTxChannels)
-    return false;
+    return -1;
 
   // total RMT memory blocks per group equals the total channel count (each channel owns one block,
   // TX and RX channels share the same memory pool)
@@ -75,7 +77,7 @@ bool RmtBus::begin() {
   int left_channels = _expectedChannels - _allocatedCount - 1;
 
   if (left_channels == 0) {
-    _channel = _currentChannelIndex;
+    channel = _currentChannelIndex;
     blocksToUse = totalBlocks - _usedBlocks;
   } else {
     int k = totalBlocks / _expectedChannels;
@@ -83,7 +85,7 @@ bool RmtBus::begin() {
     if (k > max_k_for_index) k = max_k_for_index;
     if (k < 1) k = 1;
 
-    _channel = _currentChannelIndex;
+    channel = _currentChannelIndex;
     blocksToUse = k;
   }
   #ifdef RMT_USE_SINGLE_MEM_BLOCK
@@ -94,27 +96,12 @@ bool RmtBus::begin() {
   _usedBlocks += blocksToUse;
   _allocatedCount++;
 
-  if (_channel >= (int8_t)maxTxChannels) {
-    //DEBUG_PRINTF_P(PSTR("[WPB] RMT channel %d >= max %u, FAIL\n"), _channel, maxTxChannels);
-    return false;
+  if (channel >= (int8_t)maxTxChannels) {
+    //DEBUG_PRINTF_P(PSTR("[WPB] RMT channel %d >= max %u, FAIL\n"), channel, maxTxChannels);
+    return -1;
   }
 
-  //DEBUG_PRINTF_P(PSTR("[WPB] RMT channel %d using %u blocks (total allocated: %u/%u)\n"), _channel, blocksToUse, _allocatedCount, maxTxChannels);
-  // RMT clock: 40MHz -> 25ns per tick
-  const float tickNs = 25.0f;
-
-  auto nsToTicks = [tickNs](uint16_t ns) -> uint16_t {
-    uint16_t ticks = (uint16_t)((ns + tickNs / 2) / tickNs);
-    return ticks > 0 ? ticks : 1;
-  };
-
-  rmt_symbol_word_t bit0 = {}, bit1 = {};
-  bit0.level0 = 1; bit0.duration0 = nsToTicks(_timing.t0h_ns);
-  bit0.level1 = 0; bit0.duration1 = nsToTicks(_timing.t0l_ns);
-  bit1.level0 = 1; bit1.duration0 = nsToTicks(_timing.t1h_ns);
-  bit1.level1 = 0; bit1.duration1 = nsToTicks(_timing.t1l_ns);
-
-  esp_err_t err;
+  //DEBUG_PRINTF_P(PSTR("[WPB] RMT channel %d using %u blocks (total allocated: %u/%u)\n"), channel, blocksToUse, _allocatedCount, maxTxChannels);
   // The IDF RMT driver is bypassed entirely; configure the peripheral via rmt_ll register access.
   if (_allocatedCount == 1) {
     // first bus: enable and reset the peripheral (register reset is global to all channels)
@@ -130,10 +117,10 @@ bool RmtBus::begin() {
 
   // The group clock source is shared by all channels. All buses use
   // the same 80 MHz source and 40 MHz channel resolution.
-  rmt_ll_set_group_clock_src(&RMT, _channel, RMT_CLK_SRC_DEFAULT, 1, 1, 0);
+  rmt_ll_set_group_clock_src(&RMT, channel, RMT_CLK_SRC_DEFAULT, 1, 1, 0);
   rmt_ll_enable_group_clock(&RMT, true);
-  rmt_ll_tx_set_channel_clock_div(&RMT, _channel, 2);
-  rmt_ll_tx_reset_channels_clock_div(&RMT, 1 << _channel);
+  rmt_ll_tx_set_channel_clock_div(&RMT, channel, 2);
+  rmt_ll_tx_reset_channels_clock_div(&RMT, 1 << channel);
 
   #if SOC_RMT_TX_CANDIDATES_PER_GROUP < SOC_RMT_CHANNELS_PER_GROUP
   // claim the memory blocks of the RX channels for TX use (layout is TX then RX, we only need to claim the RX ones)
@@ -142,6 +129,30 @@ bool RmtBus::begin() {
   }
   #endif
 
+  return channel;
+}
+
+bool RmtBus::begin() {
+  if (_initialized) return true;
+  uint8_t blocksToUse;
+  _channel = allocateChannel(blocksToUse);
+  if (_channel < 0) return false;
+
+  // RMT clock: 40MHz -> 25ns per tick
+  const float tickNs = 25.0f;
+
+  auto nsToTicks = [tickNs](uint16_t ns) -> uint16_t {
+    uint16_t ticks = (uint16_t)((ns + tickNs / 2) / tickNs);
+    return ticks > 0 ? ticks : 1;
+  };
+
+  rmt_symbol_word_t bit0 = {}, bit1 = {};
+  bit0.level0 = 1; bit0.duration0 = nsToTicks(_timing.t0h_ns);
+  bit0.level1 = 0; bit0.duration1 = nsToTicks(_timing.t0l_ns);
+  bit1.level0 = 1; bit1.duration0 = nsToTicks(_timing.t1h_ns);
+  bit1.level1 = 0; bit1.duration1 = nsToTicks(_timing.t1l_ns);
+
+  esp_err_t err;
   const uint32_t resetUs = (_timing.reset_us > 0) ? _timing.reset_us : 300;
   err = RmtHiDriver::Install(_channel, bit0.val, bit1.val, (resetUs * 1000 + 12) / 25, blocksToUse);
   if (err != ESP_OK) {
@@ -181,6 +192,23 @@ bool RmtBus::canShow() const {
   return (ESP_OK == RmtHiDriver::WaitForTxDone(_channel, 0)); // 0 timeout means "poll and return immediately"
 }
 
+int8_t RmtBus::installRawChannel(int8_t pin, uint32_t rmtBit0, uint32_t rmtBit1, uint32_t preambleTicks, bool invert) {
+  uint8_t blocksToUse;
+  const int8_t channel = allocateChannel(blocksToUse);
+  if (channel < 0) return -1;
+  // RmtStartWrite() sends a preamble of (reset + 100) ticks, with a minimum of 1600 ticks
+  const uint32_t reset = preambleTicks > 100 ? preambleTicks - 100 : 0;
+  if (RmtHiDriver::Install(channel, rmtBit0, rmtBit1, reset, blocksToUse) != ESP_OK) return -1;
+  gpio_func_sel((gpio_num_t)pin, PIN_FUNC_GPIO);
+  esp_rom_gpio_connect_out_signal(pin, RMT_SIG_OUT0_IDX + channel, invert, false);
+  return channel;
+}
+
+void RmtBus::uninstallRawChannel(int8_t channel, int8_t pin) {
+  if (channel >= 0) RmtHiDriver::Uninstall(channel);
+  if (pin >= 0) gpio_reset_pin((gpio_num_t)pin);
+}
+
 #else // !WLEDPB_USE_RMTHI
 
 // Stub for targets without RmtHiDriver support (P4 uses a newer RMT IP, C61 has no RMT):
@@ -189,6 +217,8 @@ bool RmtBus::begin() { return false; }
 void RmtBus::end() {}
 bool RmtBus::show() { return false; }
 bool RmtBus::canShow() const { return true; }
+int8_t RmtBus::installRawChannel(int8_t pin, uint32_t rmtBit0, uint32_t rmtBit1, uint32_t preambleTicks, bool invert) { return -1; }
+void RmtBus::uninstallRawChannel(int8_t channel, int8_t pin) {}
 
 #endif // WLEDPB_USE_RMTHI
 

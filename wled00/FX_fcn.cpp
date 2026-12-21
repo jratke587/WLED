@@ -1349,6 +1349,12 @@ void WS2812FX::finalizeInit() {
   unsigned parHwBusCount = 0; // used for debug print only
   #endif
   for (auto &bus : busConfigs) {
+    #if defined(ARDUINO_ARCH_ESP32)
+    if (Bus::isDOPLED(bus.type)) { // DOPLED buses always use an RMT channel; without one the bus becomes a placeholder
+      if (BusManager::allocateRmtChannel()) rmtBusCount++;
+      continue;
+    }
+    #endif
     if (!Bus::isDigital(bus.type)) continue;
     if (!BusManager::allocateHardware(bus.type, bus.pins, bus.driverType)) {
       DEBUG_PRINTLN("Bus driver allocation failed.");

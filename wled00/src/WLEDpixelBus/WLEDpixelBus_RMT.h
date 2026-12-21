@@ -36,6 +36,12 @@ public:
     _usedBlocks = 0;
   }
 
+  // Allocate an RMT channel from the shared pool and install the driver for an output that is not a pixel bus (used by the DOPLED bus).
+  // rmtBit0/rmtBit1: RMT symbols sent for 0/1 bits, preambleTicks: length of the preamble sent at the start of every write (25 ns ticks),
+  // invert: route the output inverted through the GPIO matrix. Returns the channel or -1 if none is available.
+  static int8_t installRawChannel(int8_t pin, uint32_t rmtBit0, uint32_t rmtBit1, uint32_t preambleTicks, bool invert);
+  static void uninstallRawChannel(int8_t channel, int8_t pin); // release a channel from installRawChannel()
+
 private:
   int8_t _pin;
   int8_t _channel;
@@ -48,6 +54,8 @@ private:
   static uint8_t _allocatedCount;
   static uint8_t _currentChannelIndex;
   static uint8_t _usedBlocks;
+
+  static int8_t allocateChannel(uint8_t& blocksToUse);
 };
 
 } // namespace WLEDpixelBus

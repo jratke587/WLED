@@ -19,6 +19,7 @@
 		function isNet(t)  { return gT(t).t === "N"; }              // is network type
 		function isVir(t)  { return gT(t).t === "V" || isNet(t); }  // is virtual type
 		function isHub75(t){ return gT(t).t === "H"; }              // is HUB75 type
+		function isDOP(t)  { return gT(t).t === "P"; }              // is DOPLED (power line) type
 		function hasRGB(t) { return !!(gT(t).c & 0x01); }           // has RGB
 		function hasW(t)   { return !!(gT(t).c & 0x02); }           // has white channel
 		function hasCCT(t) { return !!(gT(t).c & 0x04); }           // is white CCT enabled
@@ -363,6 +364,7 @@
 			let ch = getChannels(t, n);
 
 			let mem = 0;
+			if (isDOP(t)) return len * 16; // DOPLED: input, output, shown and sent buffers
 			if (isDig(t)) {
 				if (is8266()) {
 					pbfr = len * 4; // no global buffer on ESP8266
@@ -384,6 +386,7 @@
 		// check if bus configuration is valid
 		function isBCok(n, usage) {
 			let t = parseInt(d.Sf["LT"+n].value);
+			if (isDOP(t)) return usage.rmtUsed <= maxRMT; // DOPLED always uses an RMT channel
 			if (!isDig(t) || isD2P(t)) return true; // only digital non-2pin types need bus check
 			let drv = is8266() ? (is8266BB(n) ? 2 : 0) : busDrv(n); // driver preference: 0=RMT, 1=I2S, 2=BitBang
 			if (drv==1 && usage.parHwType!==null && t!==usage.parHwType) return false; // mismatched type in parallel I2S
@@ -409,6 +412,7 @@
 						p1d = "Clock "+p0d;
 						// fallthrough
 					case 'D': // digital
+					case 'P': // DOPLED (data on the power line)
 						p0d = "Data "+p0d;
 						break;
 					case 'A': // PWM analog
@@ -465,12 +469,13 @@
 				if (change) { // did we change LED type?
 					gId("rf"+n).checked = (gId("rf"+n).checked || mustR(t)); // LEDs require data in off state (mandatory for TM1814/TM1815 etc.)
 					if (isAna(t)) d.Sf["LC"+n].value = 1;                   // for sanity change analog count just to 1 LED
+					if (isDOP(t)) d.Sf["DT"+n].value = gT(t).tb;            // DOPLED default timebase for this type
 					d.Sf["LA"+n].min = (!isDig(t) || !abl) ? 0 : 1;         // set minimum value for LED mA
 					d.Sf["MA"+n].min = (!isDig(t)) ? 0 : 250;               // set minimum value for PSU mA
 				}
 				gId("rf"+n).onclick = mustR(t) ? (()=>{return false}) : (()=>{});           // prevent change change of "Refresh" checkmark when mandatory
 				gRGBW |= busHasWhite(n,t);                                                  // RGBW checkbox
-				gId("co"+n).style.display = (isVir(t) || isAna(t) || isHub75(t) || isCst(n)) ? "none":"inline";       // hide color order for PWM / customized bus
+				gId("co"+n).style.display = (isVir(t) || isAna(t) || isHub75(t) || isDOP(t) || isCst(n)) ? "none":"inline";       // hide color order for PWM / customized bus
 				gId("dig"+n+"w").style.display = (isDig(t) && hasW(t) && !isCst(n)) ? "inline":"none";   // show swap channels dropdown (not for customized bus)
 				gId("dig"+n+"w").querySelector("[data-opt=CCT]").disabled = !hasCCT(t);     // disable WW/CW swapping
 				if (!(isDig(t) && hasW(t))) d.Sf["WO"+n].value = 0;                         // reset swapping
@@ -497,7 +502,10 @@
 				}
 				gId("dig"+n+"c").style.display = (isAna(t) || isHub75(t)) ? "none":"inline";              // hide count for analog
 				gId("dig"+n+"r").style.display = (isVir(t)) ? "none":"inline";              // hide reversed for virtual
-				gId("dig"+n+"s").style.display = (isVir(t) || isAna(t) || isHub75(t)) ? "none":"inline";  // hide skip 1st for virtual & analog
+				gId("dig"+n+"s").style.display = (isVir(t) || isAna(t) || isHub75(t) || isDOP(t)) ? "none":"inline";  // hide skip 1st for virtual, analog & DOPLED
+				if (isDOP(t)) d.Sf["SL"+n].value = 0;                                       // DOPLED stores its mode in the skip field
+				gId("dop"+n).style.display = isDOP(t) ? "inline":"none";                    // DOPLED addressing mode and timebase
+				d.Sf["DT"+n].disabled = !isDOP(t);                                          // only submit timebase for DOPLED
 				gId("dig"+n+"f").style.display = (isDig(t) || (isPWM(t) && maxL>2048)) ? "inline":"none"; // hide refresh (PWM hijacks reffresh for dithering on ESP32)
 				gId("dig"+n+"a").style.display = busHasWhite(n,t) ? "inline":"none";        // auto calculate white
 				gId("dig"+n+"l").style.display = (isD2P(t) || isPWM(t)) ? "inline":"none";  // bus clock speed / PWM speed (relative) (not On/Off)
@@ -521,7 +529,7 @@
 				// do we have a led count field
 				if (nm=="LC") {
 					if (!isHub75(t)) {
-						let maxLeds = isAna(t) ? 1 : (isDig(t) ? maxPB : 16384);
+						let maxLeds = isAna(t) ? 1 : (isDOP(t) ? (d.Sf["DM"+n].value == 1 ? 16 : 256) : (isDig(t) ? maxPB : 16384)); // DOPLED: 16 groups or 256 addresses
 						LC.max = maxLeds; // set max value
 					} else {
 						LC.min = undefined;
@@ -751,6 +759,8 @@ LED Timing: <select name="SF${s}">
 <option value="130">Slowest (+30%)</option>
 </select>
 </div>
+<div id="dop${s}" style="display:none"><br>Addressing: <select name="DM${s}" onchange="UI()"><option value="0">Individual addresses</option><option value="1">Random groups</option></select><br>
+Timebase: <input type="number" name="DT${s}" class="s" min="40" max="100" value="70" required> &micro;s</div>
 <div id="net${s}h" class="hide">Host: <input type="text" name="HS${s}" maxlength="32" pattern="[a-zA-Z0-9_\\-]*" onchange="UI()"/>.local</div>
 <div id="dig${s}r" style="display:inline"><br><span id="rev${s}">Reversed</span>: <input type="checkbox" name="CV${s}"></div>
 <div id="dig${s}s" style="display:inline"><br>Skip first LEDs: <input type="number" name="SL${s}" min="0" max="255" value="0" oninput="UI()"></div>
@@ -786,6 +796,7 @@ ${cbRows}
 					if (sel.length == 0) { // ignore already updated
 						for (let type of d.ledTypes) {
 							if (!hasHub75 && type.t === "H") continue;
+							if ((is8266() || maxRMT == 0) && type.t === "P") continue; // DOPLED needs an RMT channel
 							let opt = cE("option");
 							opt.value = type.i;
 							opt.text = type.n;
@@ -1125,6 +1136,7 @@ Swap: <select id="xw${s}" name="XW${s}">
 			let parHwMem = 0;
 			forEachBus((n, t, sel) => {
 				let drv = is8266() ? (is8266BB(n) ? 2 : 0) : busDrv(n);
+				if (isDOP(t)) rmtUsed++; // DOPLED always uses an RMT channel
 				if (isDig(t) && !isD2P(t)) {
 					if (drv === 1) {
 						parHwUsed++;
@@ -1197,6 +1209,8 @@ Swap: <select id="xw${s}" name="XW${s}">
 						});
 					}
 				}
+				// DOPLED needs a free RMT channel
+				if (!isDOP(curType) && usage.rmtUsed >= maxRMT) disable('option[data-type="P"]');
 				// 2-pin digital buses limited to 2
 				if (twopinB >= 2 && !isD2P(curType)) disable('option[data-type="2P"]');
 				// PWM analog types limited by pin count
