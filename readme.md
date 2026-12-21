@@ -11,7 +11,7 @@
 
 ## 🔌 This fork: DOPLED support
 
-This branch (`dopled`, based on WLED `main`) adds support for 2-wire "data over power" LED strings, where the LEDs get their data from short dips in the supply voltage instead of a data wire. The protocol, the supported strings and the MOSFET circuit used to drive them are documented in the [DOPLED library](https://github.com/jratke587/DOPLED).
+This branch (`dopled-main`, based on WLED `main`) adds support for 2-wire "data over power" LED strings, where the LEDs get their data from short dips in the supply voltage instead of a data wire. The protocol, the supported strings and the MOSFET circuit used to drive them are documented in the [DOPLED library](https://github.com/jratke587/DOPLED).
 
 What was changed:
 - **Two new LED types**, `DOPLED RGB` (type 72) and `DOPLED RGBW` (type 73), in *LED Preferences*. They need one GPIO connected to the MOSFET gate (GPIO high = string powered). ESP32 targets only.
